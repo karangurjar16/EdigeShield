@@ -7,18 +7,25 @@ export interface Target {
 
 
 export interface Route {
-    req: Request
+    // req: Request
     path?: string;
     // host?: string;
     targets?: Target[];
+    // options?: options;
 }
 
 export interface LoadBalancerConfig {
-    algorithm: "round-robin" | "least-connections";
+    algorithm?: "round-robin" | "weighted-round-robin" | "least-connections";
     healthCheck?: {
         enabled: boolean;
         interval: number;
         timeout: number;
         path?: string;
     };
+}
+
+export interface options {
+    method: string;
+    headers: Headers;
+    body: any | null;
 }

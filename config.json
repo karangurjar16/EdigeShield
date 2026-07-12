@@ -10,12 +10,12 @@
         }
     ],
     "load_balancer": {
-        "algorithm": "round_robin",
-        "health_check": {
+        "algorithm": "least-connections",
+        "healthCheck": {
+            "path": "/health",
             "enabled": true,
-            "interval": 10000,
-            "timeout": 5000,
-            "threshold": 3
+            "interval": 100000,
+            "timeout": 5000
         }
     }
 }

@@ -1,52 +1,59 @@
 import type { Route, Target } from "./types/index";
 import config from "../config.json";
 import balancer from "./loadBalancer/balancer";
+import { decrementConnection } from "./loadBalancer/algorithm";
 import proxyHandler from "./proxy/proxyHandler";
 import handleRequest from "./proxy/ProxyServer";
 import type { Server } from "bun";
+import healthCheck from "./healthCheck/healthcheck";
+
+const targets: Target[] = config.targets.map((target: Target) => ({
+  url: target.url,
+  weight: target.weight,
+  healthy: false,
+  connection: 0,
+}));
+
+void healthCheck(targets);
 
 
 const server = Bun.serve({
   port: 3000,
-
   async fetch(req: Request): Promise<Response> {
-
-    //load balancer between the backend servers
-    const res: Response = new Response();
-    const Res = handleRequest(req, res);
-
-
-    const targets: Target[] = config.targets.map((target: Target) => ({
-      url: target.url,
-      weight: target.weight,
-      healthy: false,
-      connection: 0,
-    }));
-
-    const options = {
-      method: req.method,
-      headers: req.headers,
-      body: req.body,
-    }
+    const url = new URL(req.url);
 
     const route: Route = {
-      req,
+      path: url.pathname,
       targets: targets,
     }
 
-    //health check
+    const selectedTarget = await balancer(route);
 
+    if (!selectedTarget) {
+      return new Response("No healthy backends available", { status: 503 });
+    }
 
-    const targetUrl = await balancer(req);
+    console.log("Proxying to:", selectedTarget.url);
 
-    console.log("Proxying to:", targetUrl);
+    try {
+      const backendResponse: Response = await proxyHandler(selectedTarget.url, req);
 
-    const backendResponse: Response = await proxyHandler(targetUrl, req);
-
-    return new Response(backendResponse.body, {
-      status: backendResponse.status,
-      headers: backendResponse.headers,
-    });
+      return new Response(backendResponse.body, {
+        status: backendResponse.status,
+        headers: backendResponse.headers,
+      });
+    } catch (error) {
+      // AbortError => the backend timed out; anything else => unreachable/refused
+      if (error instanceof Error && error.name === "AbortError") {
+        console.error("Proxy timeout for:", selectedTarget.url);
+        return new Response("Gateway Timeout", { status: 504 });
+      }
+      console.error("Proxy error for:", selectedTarget.url, error);
+      return new Response("Bad Gateway", { status: 502 });
+    } finally {
+      // release the connection slot once the request is done
+      decrementConnection(selectedTarget);
+    }
   },
 });
 
